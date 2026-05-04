@@ -1,0 +1,50 @@
+import Anthropic from '@anthropic-ai/sdk'
+import { NextRequest, NextResponse } from 'next/server'
+
+const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
+
+export async function POST(req: NextRequest) {
+  try {
+    const body = await req.json()
+    const { food, imageBase64, imageType } = body
+
+    const content: Anthropic.MessageParam['content'] = []
+
+    if (imageBase64) {
+      content.push({
+        type: 'image',
+        source: {
+          type: 'base64',
+          media_type: (imageType || 'image/jpeg') as 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif',
+          data: imageBase64,
+        },
+      })
+    }
+
+    let userMsg = ''
+    if (food) userMsg += `Şunu yedim: ${food}. `
+    if (imageBase64) userMsg += 'Fotoğraftaki yemeği analiz et. Tüm görünür yiyecekleri, tahmini porsiyonları dikkate al. '
+    userMsg += `Sadece şu JSON formatında yanıt ver, başka hiçbir şey yazma:
+{"kcal":0,"protein":0,"karb":0,"yag":0,"lif":0,"kalsiyum":0,"demir":0,"magnezyum":0,"potasyum":0,"vitC":0,"vitD":0,"vitB12":0,"vitA":0,"ozet":"kısa Türkçe açıklama"}
+Tüm değerler sayı olsun. ozet alanına bu öğünü 1-2 cümle Türkçe özetle.`
+
+    content.push({ type: 'text', text: userMsg })
+
+    const response = await client.messages.create({
+      model: 'claude-opus-4-5',
+      max_tokens: 600,
+      system: 'Sen uzman bir Türk diyetisyenisin. Yiyecekleri analiz edip besin değerlerini hesaplarsın. SADECE JSON döndür.',
+      messages: [{ role: 'user', content }],
+    })
+
+    const text = response.content.map((b) => ('text' in b ? b.text : '')).join('')
+    const match = text.match(/\{[\s\S]*?\}/)
+    if (!match) throw new Error('JSON parse edilemedi')
+
+    const data = JSON.parse(match[0])
+    return NextResponse.json({ success: true, data })
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : 'Bilinmeyen hata'
+    return NextResponse.json({ success: false, error: msg }, { status: 500 })
+  }
+}
